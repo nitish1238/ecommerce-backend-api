@@ -1,39 +1,16 @@
+import express from "express"
+import { createOrder, getMyOrders,getOrderById,cancelOrder,updateOrderStatus} from "../controller/order.controller.js"
 
-import express from "express";
+import { verifyToken } from "../middleware/verifyToken.js"
+import {verifyRole} from "../middleware/verifyRole.js"
 
-import {
-    createOrder,
-    getMyOrders,
-    getOrderById,
-    getAllOrders,
-    updateOrderStatus
-} from "../controller/order.controller.js";
+const router = express.Router()
 
-import { verifyToken } from "../middleware/auth.middleware.js";
-import { verifyRole } from "../middleware/role.middleware.js";
+router.post("/", verifyToken, createOrder)
 
-const router = express.Router();
+router.get("/", verifyToken, getMyOrders)
+router.get("/:id", verifyToken, getOrderById)
 
-// USER ROUTES
-router.post("/", verifyToken, createOrder);
-
-router.get("/my-orders", verifyToken, getMyOrders);
-
-router.get("/:id", verifyToken, getOrderById);
-
-// ADMIN ROUTES
-router.get(
-    "/",
-    verifyToken,
-    verifyRole("admin"),
-    getAllOrders
-);
-
-router.patch(
-    "/:id/status",
-    verifyToken,
-    verifyRole("admin"),
-    updateOrderStatus
-);
-
+router.put("/:id/status", verifyToken,verifyRole("admin"), updateOrderStatus);
+router.delete("/:id", verifyToken, cancelOrder);
 export default router;

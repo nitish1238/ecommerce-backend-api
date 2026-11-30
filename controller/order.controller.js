@@ -1,75 +1,77 @@
 
 import mongoose from "mongoose";
-import { Order } from "../models/order.model.js";
-import { Product } from "../models/product.model.js";
+import { Order } from "../models/order.models.js";
+import { Cart } from "../models/cart.models.js";
+import { Product } from "../models/product.models.js";
 
-// CREATE ORDER
-const createOrder = async (req, res) => {
+
+const createOrder = async (req, res, next) => {
     try {
-        const { orderItems, address } = req.body;
+        const userId = req.user.userId;
 
-        // Validate required fields
-        if (!Array.isArray(orderItems) || orderItems.length === 0 || !address?.trim()) {
-            return res.status(400).json({
+        
+        const cart = await Cart.findOne({ user: userId })
+            .populate("items.product");
+
+        if (!cart || cart.items.length === 0) {
+            return res.status(404).json({
                 success: false,
-                message: "Order items and address are required"
+                message: "Cart is empty"
             });
         }
 
-        let totalPrice = 0;
-        const finalOrderItems = [];
+        
+        for (const item of cart.items) {
 
-        // Check products and calculate total price
-        for (const item of orderItems) {
-            const { productId, quantity } = item;
-
-            if (!mongoose.isValidObjectId(productId)) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Invalid product ID"
-                });
-            }
-
-            if (!Number.isInteger(quantity) || quantity < 1) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Quantity must be a positive integer"
-                });
-            }
-
-            const product = await Product.findById(productId);
-
-            if (!product) {
+            if (!item.product) {
                 return res.status(404).json({
                     success: false,
-                    message: `Product not found: ${productId}`
+                    message: "Product not found"
                 });
             }
 
-            if (product.stock < quantity) {
+            if (item.product.stock < item.quantity) {
                 return res.status(400).json({
                     success: false,
-                    message: `Insufficient stock for ${product.name}`
+                    message: `Insufficient stock for ${item.product.name}`
                 });
             }
-
-            const itemTotal = product.price * quantity;
-            totalPrice += itemTotal;
-
-            finalOrderItems.push({
-                productId: product._id,
-                quantity,
-                price: product.price
-            });
         }
 
-        // Create order
+        
+        const orderItems = cart.items.map(item => ({
+            product: item.product._id,
+            name: item.product.name,
+            price: item.product.price,
+            quantity: item.quantity
+        }));
+
+        
+        const totalAmount = orderItems.reduce(
+            (total, item) => total + item.price * item.quantity,
+            0
+        );
+
+        
         const order = await Order.create({
-            customer: req.user.userId,
-            orderItems: finalOrderItems,
-            orderPrice: totalPrice,
-            address: address.trim()
+            user: userId,
+            items: orderItems,
+            totalAmount
         });
+
+        
+        for (const item of orderItems) {
+            await Product.findByIdAndUpdate(
+                item.product,
+                {
+                    $inc: { stock: -item.quantity }
+                }
+            );
+        }
+
+        
+        cart.items = [];
+        await cart.save();
 
         return res.status(201).json({
             success: true,
@@ -77,25 +79,19 @@ const createOrder = async (req, res) => {
             order
         });
 
-    } catch (error) {
-        console.error("Create order error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+    } catch (err) {
+        next(err);
     }
 };
 
 
-// GET MY ORDERS
-const getMyOrders = async (req, res) => {
+
+const getMyOrders = async (req, res, next) => {
     try {
-        const orders = await Order.find({
-            customer: req.user.userId
-        })
-        .populate("orderItems.productId", "name price")
-        .sort({ createdAt: -1 });
+        const userId = req.user.userId;
+
+        const orders = await Order.find({ user: userId })
+            .populate("items.product");
 
         return res.status(200).json({
             success: true,
@@ -103,20 +99,16 @@ const getMyOrders = async (req, res) => {
             orders
         });
 
-    } catch (error) {
-        console.error("Get my orders error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+    } catch (err) {
+        next(err);
     }
 };
 
 
-// GET SINGLE ORDER
-const getOrderById = async (req, res) => {
+
+const getOrderById = async (req, res, next) => {
     try {
+        const userId = req.user.userId;
         const { id } = req.params;
 
         if (!mongoose.isValidObjectId(id)) {
@@ -126,9 +118,10 @@ const getOrderById = async (req, res) => {
             });
         }
 
-        const order = await Order.findById(id)
-            .populate("customer", "name email")
-            .populate("orderItems.productId", "name price");
+        const order = await Order.findOne({
+            _id: id,
+            user: userId
+        }).populate("items.product");
 
         if (!order) {
             return res.status(404).json({
@@ -137,63 +130,29 @@ const getOrderById = async (req, res) => {
             });
         }
 
-        // Only owner or admin can view the order
-        const isOwner = order.customer._id.toString() === req.user.userId;
-        const isAdmin = req.user.role === "admin";
-
-        if (!isOwner && !isAdmin) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not allowed to view this order"
-            });
-        }
-
         return res.status(200).json({
             success: true,
             order
         });
 
-    } catch (error) {
-        console.error("Get order error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+    } catch (err) {
+        next(err);
     }
 };
 
 
-// ADMIN: GET ALL ORDERS
-const getAllOrders = async (req, res) => {
-    try {
-        const orders = await Order.find()
-            .populate("customer", "name email")
-            .populate("orderItems.productId", "name price")
-            .sort({ createdAt: -1 });
 
-        return res.status(200).json({
-            success: true,
-            count: orders.length,
-            orders
-        });
-
-    } catch (error) {
-        console.error("Get all orders error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
-    }
-};
-
-
-// ADMIN: UPDATE ORDER STATUS
-const updateOrderStatus = async (req, res) => {
+const updateOrderStatus = async (req, res, next) => {
     try {
         const { id } = req.params;
-        const { status } = req.body;
+        const { status,paymentStatus } = req.body;
+
+        const allowedStatuses = [
+            "pending",
+            "processing",
+            "shipped",
+            "delivered"
+        ];
 
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
@@ -202,19 +161,17 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        const allowedStatuses = ["PENDING", "CANCELLED", "DELIVERED"];
-
         if (!allowedStatuses.includes(status)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid order status"
+                message: "Invalid order status. Use cancel order to cancel."
             });
         }
 
         const order = await Order.findByIdAndUpdate(
             id,
-            { $set: { status } },
-            { new: true, runValidators: true }
+            { status, paymentStatus },
+            { returnDocument: "after", runValidators: true }
         );
 
         if (!order) {
@@ -230,13 +187,74 @@ const updateOrderStatus = async (req, res) => {
             order
         });
 
-    } catch (error) {
-        console.error("Update order status error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+    } catch (err) {
+        next(err);
     }
 };
-export{getAllOrders,getMyOrders,getOrderById,createOrder,updateOrderStatus}
+
+
+
+const cancelOrder = async (req, res, next) => {
+    try {
+        const userId = req.user.userId;
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid order ID"
+            });
+        }
+
+        const order = await Order.findOne({
+            _id: id,
+            user: userId
+        });
+
+        if (!order) {
+            return res.status(404).json({
+                success: false,
+                message: "Order not found"
+            });
+        }
+
+        if (order.status !== "pending") {
+            return res.status(400).json({
+                success: false,
+                message: "Only pending orders can be cancelled"
+            });
+        }
+
+       
+        for (const item of order.items) {
+            await Product.findByIdAndUpdate(
+                item.product,
+                {
+                    $inc: { stock: item.quantity }
+                }
+            );
+        }
+
+        
+        order.status = "cancelled";
+        await order.save();
+
+        return res.status(200).json({
+            success: true,
+            message: "Order cancelled and stock restored successfully",
+            
+        });
+
+    } catch (err) {
+        next(err);
+    }
+};
+
+
+export {
+    createOrder,
+    getMyOrders,
+    getOrderById,
+    updateOrderStatus,
+    cancelOrder
+};
