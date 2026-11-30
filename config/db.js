@@ -8,7 +8,7 @@ const connectDB=async ()=>{
 
 
     }catch(error){
-        console.error("mongodb connection failed")
+        console.error("mongodb connection failed:", error.message)
         process.exit(1)
 
     }
