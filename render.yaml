@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ecommerce-backend
+    name: ecommerce-backend-api
     runtime: node
     buildCommand: npm install
     startCommand: npm start
